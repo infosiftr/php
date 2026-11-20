@@ -56,28 +56,42 @@ for version; do
 		case "$variant" in
 			apache) cmd='["apache2-foreground"]' ;;
 			fpm) cmd='["php-fpm"]' ;;
+			franken) cmd='["frankenphp", "run", "--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"]' ;;
 			*) cmd='["php", "-a"]' ;;
 		esac
 		export cmd
+
+		case "$variant" in
+			franken)
+				template='Dockerfile-franken.template'
+				# everything else is already in the parent image
+				files=( docker-php-entrypoint )
+				;;
+
+			*)
+				template='Dockerfile-linux.template'
+				files=( docker-php-entrypoint docker-php-ext-* docker-php-source )
+				;;
+		esac
 
 		echo "processing $version/$dir ..."
 		mkdir -p "$version/$dir"
 
 		{
 			generated_warning
-			gawk -f "$jqt" 'Dockerfile-linux.template'
+			gawk -f "$jqt" "$template"
 		} > "$version/$dir/Dockerfile"
 
-		cp -a \
-			docker-php-entrypoint \
-			docker-php-ext-* \
-			docker-php-source \
-			"$version/$dir/"
+		cp -a "${files[@]}" "$version/$dir/"
 		if [ "$variant" = 'apache' ]; then
 			cp -a apache2-foreground "$version/$dir/"
 		fi
 
 		cmd="$(jq <<<"$cmd" -r '.[0]')"
+		if [ "$variant" = 'franken' ]; then
+			# arguments given to the image ("docker run IMAGE --config ...") are for "frankenphp run", not "frankenphp" itself
+			cmd+=' run'
+		fi
 		if [ "$cmd" != 'php' ]; then
 			sed -i -e 's! php ! '"$cmd"' !g' "$version/$dir/docker-php-entrypoint"
 		fi

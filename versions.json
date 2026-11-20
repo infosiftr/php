@@ -9,6 +9,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -16,10 +17,20 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
-    ]
+    ],
+    "franken": {
+      "version": "1.13.5",
+      "commit": "a3663e9e2cc4c258018a28ee068e50cc12f3ed2d",
+      "go": "1.27",
+      "watcher": {
+        "version": "0.14.5",
+        "commit": "06f84a1314be18f5e697ebbf28c0fab2d17c9c39"
+      }
+    }
   },
   "8.2-rc": null,
   "8.3": {
@@ -32,6 +43,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -39,10 +51,20 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
-    ]
+    ],
+    "franken": {
+      "version": "1.13.5",
+      "commit": "a3663e9e2cc4c258018a28ee068e50cc12f3ed2d",
+      "go": "1.27",
+      "watcher": {
+        "version": "0.14.5",
+        "commit": "06f84a1314be18f5e697ebbf28c0fab2d17c9c39"
+      }
+    }
   },
   "8.3-rc": null,
   "8.4": {
@@ -55,6 +77,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -62,10 +85,20 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
-    ]
+    ],
+    "franken": {
+      "version": "1.13.5",
+      "commit": "a3663e9e2cc4c258018a28ee068e50cc12f3ed2d",
+      "go": "1.27",
+      "watcher": {
+        "version": "0.14.5",
+        "commit": "06f84a1314be18f5e697ebbf28c0fab2d17c9c39"
+      }
+    }
   },
   "8.4-rc": {
     "version": "8.4.28RC1",
@@ -77,6 +110,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -84,6 +118,7 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
@@ -99,6 +134,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -106,10 +142,20 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
-    ]
+    ],
+    "franken": {
+      "version": "1.13.5",
+      "commit": "a3663e9e2cc4c258018a28ee068e50cc12f3ed2d",
+      "go": "1.27",
+      "watcher": {
+        "version": "0.14.5",
+        "commit": "06f84a1314be18f5e697ebbf28c0fab2d17c9c39"
+      }
+    }
   },
   "8.5-rc": {
     "version": "8.5.13RC1",
@@ -121,6 +167,7 @@
       "trixie/apache",
       "trixie/fpm",
       "trixie/zts",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
@@ -128,6 +175,7 @@
       "alpine3.24/cli",
       "alpine3.24/fpm",
       "alpine3.24/zts",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm",
       "alpine3.23/zts"
@@ -142,11 +190,13 @@
       "trixie/cli",
       "trixie/apache",
       "trixie/fpm",
+      "trixie/franken",
       "bookworm/cli",
       "bookworm/apache",
       "bookworm/fpm",
       "alpine3.24/cli",
       "alpine3.24/fpm",
+      "alpine3.24/franken",
       "alpine3.23/cli",
       "alpine3.23/fpm"
     ]

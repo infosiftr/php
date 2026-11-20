@@ -16,6 +16,51 @@ versions=( "${versions[@]%/}" )
 
 now="$(date --utc '+%s')"
 
+# prints a JSON object with the "version" and "commit" of the highest "PREFIX" + "MAJOR.MINOR.PATCH" tag of a git repository
+latestGitTag() {
+	local repo="$1"; shift
+	local prefix="$1"; shift
+
+	local tags
+	tags="$(git ls-remote --tags "$repo" "refs/tags/$prefix*")"
+
+	jq <<<"$tags" --raw-input --slurp --arg prefix "$prefix" --arg repo "$repo" '
+		split("\n")
+		| map(
+			select(. != "")
+			| split("\t")
+			| {
+				commit: .[0],
+				ref: (.[1] | ltrimstr("refs/tags/\($prefix)")),
+			}
+			| select(.ref | rtrimstr("^{}") | test("^[0-9]+[.][0-9]+[.][0-9]+$"))
+		)
+		# annotated tags list both the tag object and (as "^{}") the commit it points at, and we want the commit
+		| group_by(.ref | rtrimstr("^{}"))
+		| map({
+			version: (.[0].ref | rtrimstr("^{}")),
+			commit: ((map(select(.ref | endswith("^{}"))) + .)[0].commit),
+		})
+		| sort_by(.version | split(".") | map(tonumber))
+		| last // error("no tags matching \($prefix)MAJOR.MINOR.PATCH in \($repo)")
+	'
+}
+
+# FrankenPHP only supports its latest release, so that is the only one we build
+# https://github.com/php/frankenphp/blob/a3663e9e2cc4c258018a28ee068e50cc12f3ed2d/SECURITY.md
+frankenphp="$(latestGitTag https://github.com/php/frankenphp.git v)"
+frankenphpCommit="$(jq <<<"$frankenphp" --raw-output '.commit')"
+# the "golang" image we borrow the toolchain from needs to match what FrankenPHP asks for
+frankenphpGoMod="$(curl -fsSL "https://github.com/php/frankenphp/raw/$frankenphpCommit/go.mod")"
+frankenphpGo="$(jq <<<"$frankenphpGoMod" --raw-input --raw-output 'select(test("^go [0-9]")) | ltrimstr("go ") | split(".")[:2] | join(".")')"
+watcher="$(latestGitTag https://github.com/e-dant/watcher.git release/)"
+franken="$(jq --null-input --argjson frankenphp "$frankenphp" --argjson watcher "$watcher" --arg go "$frankenphpGo" '
+	$frankenphp + {
+		go: $go,
+		watcher: $watcher,
+	}
+')"
+
 for version in "${versions[@]}"; do
 	rcVersion="${version%-rc}"
 	export version rcVersion
@@ -84,7 +129,7 @@ for version in "${versions[@]}"; do
 
 	export fullVersion url ascUrl sha256
 	json="$(
-		jq <<<"$json" -c '
+		jq <<<"$json" -c --argjson franken "$franken" '
 			.[env.version] = {
 				version: env.fullVersion,
 				url: env.url,
@@ -104,13 +149,19 @@ for version in "${versions[@]}"; do
 						"apache",
 						"fpm",
 						(if env.rcVersion | IN("8.2", "8.3", "8.4", "8.5") then "zts" else empty end),
+						"franken",
 						empty
 					) as $variant
-					| if $suite | startswith("alpine") and $variant == "apache" then empty else
+					| if
+						($suite | startswith("alpine") and $variant == "apache")
+						# FrankenPHP is only built for the default Debian and Alpine suites
+						or ($variant == "franken" and ($suite | IN("trixie", "alpine3.24") | not))
+					then empty else
 						"\($suite)/\($variant)"
 					end
 				],
 			}
+			+ (if env.version == env.rcVersion then { franken: $franken } else {} end)
 		'
 	)"
 

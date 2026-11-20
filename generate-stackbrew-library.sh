@@ -38,17 +38,33 @@ dirCommit() {
 	)
 }
 
+# an awk script that prints every image a Dockerfile builds on ("FROM" and "RUN --mount=type=bind,from=IMAGE"), minus scratch and anything from our own "repo", each prefixed with "prefix"
+parentsAwk='
+	function parent(image) {
+		if (image !~ ("^(" repo "|scratch|.*/.*)(:|$)")) {
+			printf "%s%s\n", prefix, image
+		}
+	}
+	toupper($1) == "FROM" {
+		parent($2)
+	}
+	/--mount=/ {
+		n = split($0, parts, /[ ,]/)
+		for (i = 1; i <= n; i++) {
+			if (parts[i] ~ /^from=/) {
+				parent(substr(parts[i], 6))
+			}
+		}
+	}
+'
+
 getArches() {
 	local repo="$1"; shift
 	local officialImagesBase="${BASHBREW_LIBRARY:-https://github.com/docker-library/official-images/raw/HEAD/library}/"
 
 	local parentRepoToArchesStr
 	parentRepoToArchesStr="$(
-		find -name 'Dockerfile' -exec awk -v officialImagesBase="$officialImagesBase" '
-				toupper($1) == "FROM" && $2 !~ /^('"$repo"'|scratch|.*\/.*)(:|$)/ {
-					printf "%s%s\n", officialImagesBase, $2
-				}
-			' '{}' + \
+		find -name 'Dockerfile' -exec awk -v prefix="$officialImagesBase" -v repo="$repo" "$parentsAwk" '{}' + \
 			| sort -u \
 			| xargs -r bashbrew cat --format '["{{ .RepoName }}:{{ .TagName }}"]="{{ join " " .TagEntry.Architectures }}"'
 	)"
@@ -91,6 +107,9 @@ for version; do
 	variants="$(jq -r '.[env.version].variants | map(@sh) | join(" ")' versions.json)"
 	eval "variants=( $variants )"
 
+	# empty for releases without FrankenPHP (pre-releases)
+	frankenVersion="$(jq -r '.[env.version].franken.version // empty' versions.json)"
+
 	versionAliases=(
 		$fullVersion
 		$version
@@ -125,7 +144,20 @@ for version; do
 		dir="$version/$dir"
 		[ -f "$dir/Dockerfile" ] || continue
 
-		variantAliases=( "${versionAliases[@]/%/-$variant}" )
+		variantNames=( "$variant" )
+		if [ "$variant" = 'franken' ]; then
+			# "franken1.2.3", "franken1.2", "franken1", and "franken" (the same way "8.5.12", "8.5", and "8" work)
+			variantNames=(
+				"franken$frankenVersion"
+				"franken${frankenVersion%.*}"
+				"franken${frankenVersion%%.*}"
+				"franken"
+			)
+		fi
+		variantAliases=()
+		for variantName in "${variantNames[@]}"; do
+			variantAliases+=( "${versionAliases[@]/%/-$variantName}" )
+		done
 		variantAliases=( "${variantAliases[@]//latest-/}" )
 
 		if [ "$variant" = 'cli' ]; then
@@ -142,7 +174,28 @@ for version; do
 		variantAliases=( "${variantAliases[@]//latest-/}" )
 
 		variantParent="$(awk 'toupper($1) == "FROM" { print $2 }' "$dir/Dockerfile")"
+		if [ "$variant" = 'franken' ]; then
+			# "franken" is built FROM another variant of this same image, so we have to look through that variant to find the original base image
+			parentVariant="${variantParent#php:$fullVersion-}"
+			parentVariant="${parentVariant%-$suite}"
+			variantParent="$(awk 'toupper($1) == "FROM" { print $2 }' "$version/$suite/$parentVariant/Dockerfile")"
+		fi
 		variantArches="${parentRepoToArches[$variantParent]}"
+
+		if [ "$variant" = 'franken' ]; then
+			# "franken" also borrows a Go toolchain from the "golang" image (see "RUN --mount" in the Dockerfile), which needs to exist for the architectures we build
+			goParent="$(awk -v repo=php -v prefix= "$parentsAwk" "$dir/Dockerfile")"
+			variantArches="$(
+				comm -12 \
+					<(xargs -n1 <<<"$variantArches" | sort) \
+					<(xargs -n1 <<<"${parentRepoToArches[$goParent]}" | sort) \
+					| xargs
+			)"
+			if [ -z "$variantArches" ]; then
+				echo >&2 "error: '$dir' has no supported architectures!"
+				exit 1
+			fi
+		fi
 
 		# php segfaults on arm32v6 for these pre-releases
 		# https://github.com/docker-library/php/issues/1675
@@ -164,5 +217,9 @@ for version; do
 			GitCommit: $commit
 			Directory: $dir
 		EOE
+		if [ "$variant" = 'franken' ]; then
+			# "RUN --mount" is BuildKit-only
+			echo 'Builder: buildkit'
+		fi
 	done
 done
