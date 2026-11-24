@@ -183,6 +183,11 @@ RUN set -eux; \
 		\
 # https://github.com/docker-library/php/pull/939#issuecomment-730501748
 		--enable-embed \
+		\
+# php-fpm is built here too so that the "fpm" variant can "COPY --from" it instead of compiling PHP all over again (see "Dockerfile-fpm.template")
+		--enable-fpm \
+		--with-fpm-user=www-data \
+		--with-fpm-group=www-data \
 	; \
 	make -j "$(nproc)"; \
 	find -type f -name '*.a' -delete; \

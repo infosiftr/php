@@ -168,6 +168,11 @@ RUN set -eux; \
 # in PHP 7.4+, the pecl/pear installers are officially deprecated (requiring an explicit "--with-pear")
 		--with-pear \
 		\
+		\
+# php-fpm is built here too so that the "fpm" variant can "COPY --from" it instead of compiling PHP all over again (see "Dockerfile-fpm.template")
+		--enable-fpm \
+		--with-fpm-user=www-data \
+		--with-fpm-group=www-data \
 	; \
 	make -j "$(nproc)"; \
 	find -type f -name '*.a' -delete; \

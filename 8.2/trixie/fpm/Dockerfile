@@ -4,6 +4,58 @@
 # PLEASE DO NOT EDIT IT DIRECTLY.
 #
 
+FROM debian:trixie-slim AS deps
+
+# the "-dev" packages pull in every shared library PHP links against (so "ldd" below is able to find all of them)
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends \
+		libargon2-dev \
+		libcurl4-openssl-dev \
+		libonig-dev \
+		libreadline-dev \
+		libsodium-dev \
+		libsqlite3-dev \
+		libssl-dev \
+		libxml2-dev \
+		zlib1g-dev \
+	; \
+	apt-get dist-clean
+
+COPY --from=php:8.2.36-cli-trixie /usr/local/ /usr/local/
+
+# php-fpm is built alongside everything else in "cli", so we only need to get rid of what this variant should not ship
+RUN set -eux; \
+	cd /usr/local; \
+	rm -vf \
+# "docker-php-*" are replaced by our own copies below
+		bin/docker-php-* \
+		bin/php-cgi \
+		bin/phpdbg \
+		lib/libphp.so \
+		php/man/man1/php-cgi.1 \
+		php/man/man1/phpdbg.1 \
+	; \
+	rm -rvf include/php/sapi/embed
+
+# list the packages (or shared objects) providing everything we link against, which is all the "real" image needs to install
+RUN set -eux; \
+	missing="$(find /usr/local -type f -executable -exec ldd '{}' ';' | grep ' not found' || :)"; \
+	if [ -n "$missing" ]; then \
+		echo >&2 "error: missing shared libraries (is the list of \"-dev\" packages above out of date?):"; \
+		echo >&2 "$missing"; \
+		exit 1; \
+	fi; \
+	find /usr/local -type f -executable -exec ldd '{}' ';' \
+		| awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) { next }; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' \
+		| sort -u \
+		| xargs -rt dpkg-query --search \
+# https://manpages.debian.org/trixie/dpkg/dpkg-query.1.en.html#S (we ignore diversions and it'll be really unusual for more than one package to provide any given .so file)
+		| awk 'sub(":$", "", $1) { print $1 }' \
+		| sort -u \
+		> /runtime-deps.txt; \
+	cat /runtime-deps.txt
+
 FROM debian:trixie-slim
 
 # prevent Debian's PHP packages from being installed
@@ -39,6 +91,13 @@ RUN set -eux; \
 	; \
 	apt-get dist-clean
 
+# the shared libraries PHP links against, as listed by the "deps" stage (only that one file is mounted so this layer stays cached for as long as the list itself does not change)
+RUN --mount=type=bind,from=deps,source=/runtime-deps.txt,target=/runtime-deps.txt \
+	set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends $(cat /runtime-deps.txt); \
+	apt-get dist-clean
+
 ENV PHP_INI_DIR /usr/local/etc/php
 RUN set -eux; \
 	mkdir -p "$PHP_INI_DIR/conf.d"; \
@@ -64,180 +123,17 @@ ENV PHP_VERSION 8.2.36
 ENV PHP_URL="https://www.php.net/distributions/php-8.2.36.tar.xz" PHP_ASC_URL="https://www.php.net/distributions/php-8.2.36.tar.xz.asc"
 ENV PHP_SHA256="df50a00d2b453096608bf2bd98a9fab9a3df8678a77b93011b65c3cfe9a018fa"
 
-RUN set -eux; \
-	\
-	savedAptMark="$(apt-mark showmanual)"; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends gnupg; \
-	apt-get dist-clean; \
-	\
-	mkdir -p /usr/src; \
-	cd /usr/src; \
-	\
-	curl -fsSL -o php.tar.xz "$PHP_URL"; \
-	\
-	if [ -n "$PHP_SHA256" ]; then \
-		echo "$PHP_SHA256 *php.tar.xz" | sha256sum -c -; \
-	fi; \
-	\
-	curl -fsSL -o php.tar.xz.asc "$PHP_ASC_URL"; \
-	export GNUPGHOME="$(mktemp -d)"; \
-	for key in $GPG_KEYS; do \
-		gpg --batch --keyserver keyserver.ubuntu.com --recv-keys "$key"; \
-	done; \
-	gpg --batch --verify php.tar.xz.asc php.tar.xz; \
-	gpgconf --kill all; \
-	rm -rf "$GNUPGHOME"; \
-	\
-	apt-mark auto '.*' > /dev/null; \
-	apt-mark manual $savedAptMark > /dev/null; \
-	apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false
+# "docker-php-source" (and therefore "docker-php-ext-install") needs the tarball (and we already have a verified copy of it)
+COPY --from=php:8.2.36-cli-trixie /usr/src/php.tar.xz /usr/src/php.tar.xz.asc /usr/src/
 
-COPY docker-php-source /usr/local/bin/
+# OPcache and sodium are already enabled in "cli" ("docker-php-ext-enable"), so their ".ini" files come along inside "/usr/local/etc/php/conf.d"
+COPY --from=deps /usr/local/ /usr/local/
+COPY docker-php-source docker-php-ext-* docker-php-entrypoint /usr/local/bin/
 
-RUN set -eux; \
-	\
-	savedAptMark="$(apt-mark showmanual)"; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends \
-		libargon2-dev \
-		libcurl4-openssl-dev \
-		libonig-dev \
-		libreadline-dev \
-		libsodium-dev \
-		libsqlite3-dev \
-		libssl-dev \
-		libxml2-dev \
-		zlib1g-dev \
-	; \
-	\
-	export \
-		CFLAGS="$PHP_CFLAGS" \
-		CPPFLAGS="$PHP_CPPFLAGS" \
-		LDFLAGS="$PHP_LDFLAGS" \
-# https://github.com/php/php-src/blob/d6299206dd828382753453befd1b915491b741c6/configure.ac#L1496-L1511
-		PHP_BUILD_PROVIDER='https://github.com/docker-library/php' \
-		PHP_UNAME='Linux - Docker' \
-	; \
-	docker-php-source extract; \
-	cd /usr/src/php; \
-	gnuArch="$(dpkg-architecture --query DEB_BUILD_GNU_TYPE)"; \
-	debMultiarch="$(dpkg-architecture --query DEB_BUILD_MULTIARCH)"; \
-# https://bugs.php.net/bug.php?id=74125
-	if [ ! -d /usr/include/curl ]; then \
-		ln -sT "/usr/include/$debMultiarch/curl" /usr/local/include/curl; \
-	fi; \
-	case "$gnuArch" in \
-		'i686-linux-'*) \
-			# php zend jit assumes SSE registers, xmm0-7, are available (and "Pentium4"/SSE2 is a reasonable baseline)
-			# https://github.com/php/php-src/pull/22832
-			# so, allow it and use SSE/SSE2 floating-point unit instead of the legacy stack
-			export \
-				CFLAGS="$CFLAGS -msse2 -mfpmath=sse" \
-				CPPFLAGS="$CPPFLAGS -msse2 -mfpmath=sse" \
-			; \
-			;; \
-	esac; \
-	test "$PHP_INI_DIR" != "${PHP_INI_DIR%/php}"; \
-	./configure \
-		--build="$gnuArch" \
-		--sysconfdir="${PHP_INI_DIR%/php}" \
-		--with-config-file-path="$PHP_INI_DIR" \
-		--with-config-file-scan-dir="$PHP_INI_DIR/conf.d" \
-		\
-# make sure invalid --configure-flags are fatal errors instead of just warnings
-		--enable-option-checking=fatal \
-		\
-# https://github.com/docker-library/php/issues/439
-		--with-mhash \
-		\
-# https://github.com/docker-library/php/issues/822
-		--with-pic \
-		\
-# --enable-mbstring is included here because otherwise there's no way to get pecl to use it properly (see https://github.com/docker-library/php/issues/195)
-		--enable-mbstring \
-# --enable-mysqlnd is included here because it's harder to compile after the fact than extensions are (since it's a plugin for several extensions, not an extension in itself)
-		--enable-mysqlnd \
-# https://wiki.php.net/rfc/argon2_password_hash
-		--with-password-argon2 \
-# https://wiki.php.net/rfc/libsodium
-		--with-sodium=shared \
-# always build against system sqlite3 (https://github.com/php/php-src/commit/6083a387a81dbbd66d6316a3a12a63f06d5f7109)
-		--with-pdo-sqlite=/usr \
-		--with-sqlite3=/usr \
-		\
-		--with-curl \
-		--with-iconv \
-		--with-openssl \
-		--with-readline \
-		--with-zlib \
-		\
-# https://github.com/bwoebi/phpdbg-docs/issues/1#issuecomment-163872806 ("phpdbg is primarily a CLI debugger, and is not suitable for debugging an fpm stack.")
-		--disable-phpdbg \
-		\
-# in PHP 7.4+, the pecl/pear installers are officially deprecated (requiring an explicit "--with-pear")
-		--with-pear \
-		\
-# bundled pcre does not support JIT on riscv64 until 10.41 (php 8.3+)
-# https://github.com/PCRE2Project/pcre2/commits/pcre2-10.41/src/sljit/sljitNativeRISCV_64.c
-# https://github.com/php/php-src/tree/php-8.3.0/ext/pcre/pcre2lib
-		$(test "$gnuArch" = 'riscv64-linux-gnu' && echo '--without-pcre-jit') \
-		--with-libdir="lib/$debMultiarch" \
-		\
-		--disable-cgi \
-		\
-		--enable-fpm \
-		--with-fpm-user=www-data \
-		--with-fpm-group=www-data \
-	; \
-	make -j "$(nproc)"; \
-	find -type f -name '*.a' -delete; \
-	make install; \
-	find \
-		/usr/local \
-		-type f \
-		-perm '/0111' \
-		-exec sh -euxc ' \
-			strip --strip-all "$@" || : \
-		' -- '{}' + \
-	; \
-	make clean; \
-	\
-# https://github.com/docker-library/php/issues/692 (copy default example "php.ini" files somewhere easily discoverable)
-	cp -v php.ini-* "$PHP_INI_DIR/"; \
-	\
-	cd /; \
-	docker-php-source delete; \
-	\
-# reset apt-mark's "manual" list so that "purge --auto-remove" will remove all build dependencies
-	apt-mark auto '.*' > /dev/null; \
-	[ -z "$savedAptMark" ] || apt-mark manual $savedAptMark; \
-	find /usr/local -type f -executable -exec ldd '{}' ';' \
-		| awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) { next }; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' \
-		| sort -u \
-		| xargs -rt dpkg-query --search \
-# https://manpages.debian.org/trixie/dpkg/dpkg-query.1.en.html#S (we ignore diversions and it'll be really unusual for more than one package to provide any given .so file)
-		| awk 'sub(":$", "", $1) { print $1 }' \
-		| sort -u \
-		| xargs -r apt-mark manual \
-	; \
-	apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \
-	apt-get dist-clean; \
-	\
-# update pecl channel definitions https://github.com/docker-library/php/issues/443
-	pecl update-channels; \
-	rm -rf /tmp/pear ~/.pearrc; \
-	\
 # smoke test
-	php --version
-
-COPY docker-php-ext-* docker-php-entrypoint /usr/local/bin/
-
-# enable OPcache by default (https://wiki.php.net/rfc/make_opcache_required)
-RUN docker-php-ext-enable opcache
-
-# sodium was built as a shared module (so that it can be replaced later if so desired), so let's enable it too (https://github.com/docker-library/php/issues/598)
-RUN docker-php-ext-enable sodium
+RUN set -eux; \
+	php --version; \
+	php-fpm --version
 
 ENTRYPOINT ["docker-php-entrypoint"]
 WORKDIR /var/www/html

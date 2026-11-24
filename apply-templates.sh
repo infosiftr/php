@@ -53,9 +53,14 @@ for version; do
 		fi
 		export from alpineVer
 
+		template='Dockerfile-linux.template'
 		case "$variant" in
 			apache) cmd='["apache2-foreground"]' ;;
-			fpm) cmd='["php-fpm"]' ;;
+			fpm)
+				cmd='["php-fpm"]'
+				# "fpm" is not compiled, it gets its binaries from the "cli" build (see the template for details)
+				template='Dockerfile-fpm.template'
+				;;
 			*) cmd='["php", "-a"]' ;;
 		esac
 		export cmd
@@ -65,7 +70,7 @@ for version; do
 
 		{
 			generated_warning
-			gawk -f "$jqt" 'Dockerfile-linux.template'
+			gawk -f "$jqt" "$template"
 		} > "$version/$dir/Dockerfile"
 
 		cp -a \
